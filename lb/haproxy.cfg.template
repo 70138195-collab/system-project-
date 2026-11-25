@@ -1,0 +1,41 @@
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+    daemon
+    maxconn 2048
+
+defaults
+    log     global
+    mode    http
+    option  httplog
+    option  dontlognull
+    option  http-server-close
+    option  forwardfor
+    option  redispatch
+    retries 3
+    timeout connect 3s
+    timeout client  30s
+    timeout server  30s
+
+frontend http_front
+    bind *:80
+    default_backend multisite_backends
+
+backend multisite_backends
+    balance roundrobin
+    option httpchk GET /healthz
+    http-check expect status 200
+    # Site-A (Primary Data Center)
+    server site-a-worker1 __SITE_A_WORKER1_IP__:30080 check inter 2s fall 2 rise 2
+    server site-a-worker2 __SITE_A_WORKER2_IP__:30080 check inter 2s fall 2 rise 2
+    # Site-B (Disaster Recovery Data Center)
+    server site-b-worker1 __SITE_B_WORKER1_IP__:30080 check inter 2s fall 2 rise 2
+    server site-b-worker2 __SITE_B_WORKER2_IP__:30080 check inter 2s fall 2 rise 2
+
+listen stats
+    bind *:8404
+    stats enable
+    stats uri /stats
+    stats refresh 5s
+    stats show-legends
+    stats show-node

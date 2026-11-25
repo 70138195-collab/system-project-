@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ha-web-app-code
+  namespace: ha-platform
+data:
+  server.py: |
+    import http.server
+    import json
+    import os
+    import socket
+    import time
+    from urllib.parse import urlparse
+
+    START_TIME = time.time()
+    HOSTNAME = socket.gethostname()
+    NODE_NAME = os.environ.get("NODE_NAME", "unknown-node")
+    SITE_ZONE = os.environ.get("SITE_ZONE", "unknown-zone")
+    POD_IP = os.environ.get("POD_IP", "0.0.0.0")
+
+    # Simulated fault toggle for self-healing demos
+    UNHEALTHY_FLAG = "/tmp/unhealthy"
+
+    class HAHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            parsed = urlparse(self.path)
+
+            if parsed.path == "/healthz":
+                if os.path.exists(UNHEALTHY_FLAG):
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({
+                        "status": "unhealthy",
+                        "pod": HOSTNAME,
+                        "node": NODE_NAME,
+                        "site": SITE_ZONE
+                    }).encode())
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "status": "ok",
+                    "pod": HOSTNAME,
+                    "node": NODE_NAME,
+                    "site": SITE_ZONE,
+                    "uptime_seconds": round(time.time() - START_TIME, 1)
+                }).encode())
+                return
+
+            if parsed.path == "/break":
+                with open(UNHEALTHY_FLAG, "w") as f:
+                    f.write("simulated failure")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "message": "Pod marked unhealthy; liveness probe will trigger self-healing restart.",
+                    "pod": HOSTNAME
+                }).encode())
+                return
+
+            uptime = round(time.time() - START_TIME, 1)
+            html = f"""<!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <title>Multi-Site Self-Healing Kubernetes Platform</title>
+      <style>
+        body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem; }}
+        .card {{ background: #1e293b; border-radius: 12px; padding: 1.5rem; max-width: 680px; margin: auto; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }}
+        .badge {{ display: inline-block; padding: 0.25rem 0.75rem; border-radius: 9999px; font-weight: 600; font-size: 0.875rem; background: #10b981; color: #064e3b; }}
+        table {{ width: 100%; border-collapse: collapse; margin-top: 1rem; }}
+        td {{ padding: 0.65rem 0.5rem; border-bottom: 1px solid #334155; }}
+        td:first-child {{ color: #94a3b8; width: 40%; }}
+      </style>
+    </head>
+    <body>
+      <div class="card">
+        <span class="badge">HEALTHY &amp; SELF-HEALING ACTIVE</span>
+        <h1>Multi-Site HA Kubernetes Platform</h1>
+        <table>
+          <tr><td>Active Site / Zone</td><td><strong>{SITE_ZONE}</strong></td></tr>
+          <tr><td>Worker Node</td><td>{NODE_NAME}</td></tr>
+          <tr><td>Pod Hostname</td><td>{HOSTNAME}</td></tr>
+          <tr><td>Pod IP</td><td>{POD_IP}</td></tr>
+          <tr><td>Container Uptime</td><td>{uptime}s</td></tr>
+        </table>
+      </div>
+    </body>
+    </html>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(html.encode())
+
+        def log_message(self, format, *args):
+            return
+
+    if __name__ == "__main__":
+        server = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), HAHandler)
+        print(f"Serving HA app on {HOSTNAME} ({NODE_NAME} / {SITE_ZONE}) on port 8080", flush=True)
+        server.serve_forever()

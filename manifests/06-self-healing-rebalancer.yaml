@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: self-healing-controller
+  namespace: ha-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: self-healing-role
+  namespace: ha-platform
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "list", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: self-healing-binding
+  namespace: ha-platform
+subjects:
+  - kind: ServiceAccount
+    name: self-healing-controller
+    namespace: ha-platform
+roleRef:
+  kind: Role
+  name: self-healing-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ha-self-healing-rebalancer
+  namespace: ha-platform
+spec:
+  schedule: "*/1 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: self-healing-controller
+          restartPolicy: OnFailure
+          containers:
+            - name: rebalancer
+              image: bitnami/kubectl:latest
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  echo "[Self-Heal CronJob] Checking pod health and zone balance in ha-platform..."
+                  STUCK_PODS=$(kubectl get pods -n ha-platform -l app=ha-web-app --no-headers | awk '$3 ~ /Error|CrashLoopBackOff|ImagePullBackOff|Unknown/ {print $1}')
+                  if [ -n "$STUCK_PODS" ]; then
+                    echo "[Self-Heal CronJob] Deleting unhealthy pods: $STUCK_PODS"
+                    echo "$STUCK_PODS" | xargs -r kubectl delete pod -n ha-platform --grace-period=0 --force
+                  fi
+                  DESIRED=$(kubectl get deployment ha-web-app -n ha-platform -o jsonpath='{.spec.replicas}')
+                  READY=$(kubectl get deployment ha-web-app -n ha-platform -o jsonpath='{.status.readyReplicas}')
+                  READY=${READY:-0}
+                  echo "[Self-Heal CronJob] Ready replicas: ${READY}/${DESIRED}"
+                  if [ "$READY" -lt "$DESIRED" ]; then
+                    echo "[Self-Heal CronJob] Triggering rolling recovery..."
+                    kubectl rollout restart deployment/ha-web-app -n ha-platform
+                  fi
