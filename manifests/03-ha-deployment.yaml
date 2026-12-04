@@ -20,6 +20,12 @@ spec:
       labels:
         app: ha-web-app
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 10
       topologySpreadConstraints:
         - maxSkew: 1
@@ -44,6 +50,12 @@ spec:
         - name: web-server
           image: python:3.11-slim
           command: ["python3", "/app/server.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 8080
               name: http
@@ -60,6 +72,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.labels['topology.kubernetes.io/zone']
+            - name: ZT_PROXY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: zt-auth-secrets
+                  key: ZT_PROXY_SECRET
+            - name: ZT_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zt-auth-secrets
+                  key: ZT_ADMIN_TOKEN
           startupProbe:
             httpGet:
               path: /healthz
@@ -93,7 +115,12 @@ spec:
           volumeMounts:
             - name: app-code
               mountPath: /app
+              readOnly: true
+            - name: tmp-vol
+              mountPath: /tmp
       volumes:
         - name: app-code
           configMap:
             name: ha-web-app-code
+        - name: tmp-vol
+          emptyDir: {}

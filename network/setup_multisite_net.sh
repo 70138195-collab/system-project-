@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "[Network] Configuring Multi-Site Linux networking, IP forwarding, and WAN latency simulation..."
+echo "[Network] Configuring Zero-Trust Multi-Site Linux networking, IP forwarding, and WAN latency simulation..."
 
 sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
 
@@ -35,8 +35,21 @@ if ip link show "$BR_IFACE" >/dev/null 2>&1; then
   echo "[Network] Applied 15ms WAN propagation delay on ${BR_IFACE}."
 fi
 
-# Allow forwarding across site-a and site-b bridges
-sudo iptables -C FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -j ACCEPT 2>/dev/null ||   sudo iptables -I FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -j ACCEPT
-sudo iptables -C FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -j ACCEPT 2>/dev/null ||   sudo iptables -I FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -j ACCEPT
+# Zero-Trust Micro-Segmentation: Allow ONLY Kubernetes NodePort (30080) and ESTABLISHED replies across sites
+sudo iptables -C FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+  sudo iptables -I FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-echo "[Network] Multi-site network setup complete."
+sudo iptables -C FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -p tcp --dport 30080 -j ACCEPT 2>/dev/null || \
+  sudo iptables -I FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -p tcp --dport 30080 -j ACCEPT
+
+sudo iptables -C FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -p tcp --dport 30080 -j ACCEPT 2>/dev/null || \
+  sudo iptables -I FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -p tcp --dport 30080 -j ACCEPT
+
+# Default-Deny all other lateral cross-site traffic
+sudo iptables -C FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -j DROP 2>/dev/null || \
+  sudo iptables -A FORWARD -s 172.28.10.0/24 -d 172.28.20.0/24 -j DROP
+
+sudo iptables -C FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -j DROP 2>/dev/null || \
+  sudo iptables -A FORWARD -s 172.28.20.0/24 -d 172.28.10.0/24 -j DROP
+
+echo "[Network] Zero-Trust micro-segmented network setup complete."

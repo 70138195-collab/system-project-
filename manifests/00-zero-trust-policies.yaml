@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zt-auth-secrets
+  namespace: ha-platform
+type: Opaque
+stringData:
+  ZT_PROXY_SECRET: "zt-multisite-proxy-9f8e7d6c5b4a"
+  ZT_ADMIN_TOKEN: "zt-admin-break-token-2026"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: ha-platform
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ha-web-ingress-only
+  namespace: ha-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: ha-web-app
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080

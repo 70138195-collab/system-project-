@@ -17,12 +17,30 @@ defaults
     timeout client  30s
     timeout server  30s
 
+userlist zt_admins
+    user admin insecure-password zt-stats-pass-2026
+
 frontend http_front
     bind *:80
+    # Zero-Trust Anti-Spoofing: Strip any client-supplied internal auth headers
+    http-request del-header X-ZT-Proxy-Auth
+
+    # Zero-Trust Rate Limiting (Block DDoS / brute-force on /break)
+    stick-table type ip size 100k expire 30s store http_req_rate(10s)
+    http-request track-sc0 src
+    http-request deny deny_status 429 if { sc_http_req_rate(0) gt 50 }
+
+    # Security Headers
+    http-response set-header X-Frame-Options DENY
+    http-response set-header X-Content-Type-Options nosniff
+
     default_backend multisite_backends
 
 backend multisite_backends
     balance roundrobin
+    # Zero-Trust Identity Proof: Prove to Kubernetes pods this request came from verified LB
+    http-request set-header X-ZT-Proxy-Auth zt-multisite-proxy-9f8e7d6c5b4a
+
     option httpchk GET /healthz
     http-check expect status 200
     # Site-A (Primary Data Center)
@@ -39,3 +57,5 @@ listen stats
     stats refresh 5s
     stats show-legends
     stats show-node
+    # Zero-Trust Gate: Require authentication for observability dashboard
+    stats auth admin:zt-stats-pass-2026
